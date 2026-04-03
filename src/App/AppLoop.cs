@@ -2,6 +2,7 @@ using CodeAgentScrubber.Copilot;
 using CodeAgentScrubber.Config;
 using CodeAgentScrubber.Discovery;
 using CodeAgentScrubber.Git;
+using CodeAgentScrubber.Inventory;
 using Spectre.Console;
 
 namespace CodeAgentScrubber.App;
@@ -13,11 +14,13 @@ public sealed partial class AppLoop
     private readonly AppSettingsService _settingsService;
     private readonly CopilotAdvisor _copilotAdvisor;
     private readonly CopilotConfigurationService _copilotConfigurationService;
+    private readonly InventoryDiscoveryService _inventoryDiscoveryService;
 
     private IReadOnlyList<ToolScanResult> _latestScanResults = [];
     private GitContext? _latestGitContext;
     private IReadOnlyList<GitRepositoryInventory> _latestRepositoryInventories = [];
     private IReadOnlyList<CopilotModelOption> _latestCopilotModels = [];
+    private InventoryScanResult? _latestInventoryScan;
     private AppSettings _settings = AppSettings.CreateDefault();
 
     public AppLoop()
@@ -28,6 +31,7 @@ public sealed partial class AppLoop
         _settingsService = new AppSettingsService();
         _copilotAdvisor = new CopilotAdvisor();
         _copilotConfigurationService = new CopilotConfigurationService();
+        _inventoryDiscoveryService = new InventoryDiscoveryService(_toolDiscoveryService);
     }
 
     public async Task RunAsync(CancellationToken cancellationToken = default)
@@ -47,6 +51,7 @@ public sealed partial class AppLoop
                     .AddChoices(
                     [
                         "Settings",
+                        "Inventory setup and config",
                         "Git repositories and worktrees",
                         "Scan known tools",
                         "Ask Copilot to summarize machine setup",
@@ -57,6 +62,10 @@ public sealed partial class AppLoop
             {
                 case "Settings":
                     await RunSettingsMenuAsync(cancellationToken);
+                    break;
+
+                case "Inventory setup and config":
+                    await RunInventoryMenuAsync(cancellationToken);
                     break;
 
                 case "Git repositories and worktrees":

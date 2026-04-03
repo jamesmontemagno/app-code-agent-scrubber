@@ -3,6 +3,7 @@ namespace CodeAgentScrubber.Config;
 public sealed record AppSettings(
     IReadOnlyList<string> CodeRoots,
     ConfigurationScanSettings ConfigurationScan,
+    InventoryScanSettings Inventory,
     string? CleanupContextNote,
     int MaxScanDepth,
     int LinkedWorktreeCleanupDays,
@@ -12,6 +13,7 @@ public sealed record AppSettings(
     public static AppSettings CreateDefault() => new(
         CodeRoots: BuildDefaultCodeRoots(),
         ConfigurationScan: ConfigurationScanSettings.CreateDefault(),
+        Inventory: InventoryScanSettings.CreateDefault(),
         CleanupContextNote: null,
         MaxScanDepth: 5,
         LinkedWorktreeCleanupDays: 30,
@@ -93,6 +95,15 @@ public sealed record ConfigurationScanSettings(
     IReadOnlyList<string> AdditionalRoots)
 {
     public static ConfigurationScanSettings CreateDefault() => new(true, []);
+}
+
+public sealed record InventoryScanSettings(
+    bool IncludeConfigurationRoots,
+    bool IncludeCodeRoots,
+    int MaxFileScanDepth,
+    IReadOnlyList<string> AdditionalRoots)
+{
+    public static InventoryScanSettings CreateDefault() => new(true, true, 6, []);
 }
 
 public sealed record CopilotSettings(

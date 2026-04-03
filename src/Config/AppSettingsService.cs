@@ -97,6 +97,18 @@ public sealed class AppSettingsService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+        var defaultInventory = InventoryScanSettings.CreateDefault();
+        var inventory = settings.Inventory ?? defaultInventory;
+        var additionalInventoryRoots = inventory.AdditionalRoots
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Select(Path.GetFullPath)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var inventoryScanDepth = inventory.MaxFileScanDepth <= 0
+            ? defaultInventory.MaxFileScanDepth
+            : inventory.MaxFileScanDepth;
+
         var maxScanDepth = settings.MaxScanDepth <= 0 ? 5 : settings.MaxScanDepth;
         var linkedWorktreeCleanupDays = settings.LinkedWorktreeCleanupDays <= 0 ? 30 : settings.LinkedWorktreeCleanupDays;
         var repositoryCleanupDays = settings.RepositoryCleanupDays <= 0 ? 90 : settings.RepositoryCleanupDays;
@@ -112,6 +124,11 @@ public sealed class AppSettingsService
             ConfigurationScan = configurationScan with
             {
                 AdditionalRoots = additionalConfigurationRoots
+            },
+            Inventory = inventory with
+            {
+                MaxFileScanDepth = inventoryScanDepth,
+                AdditionalRoots = additionalInventoryRoots
             },
             MaxScanDepth = maxScanDepth,
             LinkedWorktreeCleanupDays = linkedWorktreeCleanupDays,

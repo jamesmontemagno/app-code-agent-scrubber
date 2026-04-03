@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text;
 using CodeAgentScrubber.Discovery;
 using CodeAgentScrubber.Git;
+using CodeAgentScrubber.Inventory;
 using GitHub.Copilot.SDK;
 
 namespace CodeAgentScrubber.Copilot;
@@ -137,6 +138,31 @@ public sealed class CopilotAdvisor
                 ex.Message);
         }
     }
+
+        public async Task<string> AnalyzeInventoryAsync(
+            InventoryScanResult inventoryScan,
+            string model,
+            CancellationToken cancellationToken = default)
+        {
+            var prompt = BuildInventoryPrompt(inventoryScan);
+
+            try
+            {
+                await using var client = new CopilotClient();
+                await using var session = await CreateSessionAsync(client, model, cancellationToken);
+
+                var response = await session.SendAndWaitAsync(new MessageOptions
+                {
+                    Prompt = prompt
+                });
+
+                return response?.Data.Content?.Trim() ?? "Copilot returned an empty response.";
+            }
+            catch (Exception ex)
+            {
+                return BuildCopilotUnavailableMessage(ex);
+            }
+        }
 
     private static async Task<CopilotSession> CreateSessionAsync(CopilotClient client, string model, CancellationToken cancellationToken)
     {
@@ -313,6 +339,33 @@ public sealed class CopilotAdvisor
         builder.AppendLine("Repository inventory:");
         AppendRepositoryInventory(builder, repositoryInventories);
 
+        return builder.ToString();
+    }
+
+    private static string BuildInventoryPrompt(InventoryScanResult inventoryScan)
+    {
+        var builder = new StringBuilder();
+        builder.AppendLine("Review this machine setup inventory and provide concise recommendations.");
+        builder.AppendLine("Focus on duplicate configuration, conflicting tool setups, stale/orphaned files, and safe cleanup opportunities.");
+        builder.AppendLine("Respond with sections: high-confidence cleanup now, review manually, and keep as-is.");
+        builder.AppendLine();
+        builder.AppendLine($"Scanned at UTC: {inventoryScan.ScannedAtUtc:u}");
+        builder.AppendLine($"Scan roots: {inventoryScan.ScanRoots.Count}");
+        builder.AppendLine($"Total items: {inventoryScan.TotalItems}");
+        builder.AppendLine();
+        builder.AppendLine("Inventory items:");
+
+        foreach (var item in inventoryScan.Items)
+        {
+            builder.AppendLine($"- itemId={item.Id}; kind={item.Kind}; name={item.Name}; category={item.Category}; found={item.FoundCount}/{item.Locations.Count}; canDeleteConfigArtifact={item.CanDeleteConfigArtifact}; canAttemptUninstall={item.CanAttemptUninstall}");
+            foreach (var location in item.Locations)
+            {
+                builder.AppendLine($"  - path={location.Path}; exists={location.Exists}; isDirectory={location.IsDirectory}; source={location.Source}; details={location.Details ?? "none"}");
+            }
+        }
+
+        builder.AppendLine();
+        builder.AppendLine("Do not invent files or commands not present in the inventory.");
         return builder.ToString();
     }
 

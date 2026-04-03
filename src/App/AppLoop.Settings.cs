@@ -21,6 +21,7 @@ public sealed partial class AppLoop
                     [
                         "Repository settings",
                         "Configuration scan settings",
+                        "Inventory scan settings",
                         "Copilot settings",
                         "Back"
                     ]));
@@ -33,6 +34,10 @@ public sealed partial class AppLoop
 
                 case "Configuration scan settings":
                     await RunConfigurationScanSettingsMenuAsync(cancellationToken);
+                    break;
+
+                case "Inventory scan settings":
+                    await RunInventoryScanSettingsMenuAsync(cancellationToken);
                     break;
 
                 case "Copilot settings":
@@ -200,6 +205,66 @@ public sealed partial class AppLoop
 
                 case "Select model":
                     await SelectCopilotModelAsync(cancellationToken);
+                    break;
+
+                case "Back":
+                    keepRunning = false;
+                    break;
+            }
+
+            AnsiConsole.WriteLine();
+        }
+    }
+
+    private async Task RunInventoryScanSettingsMenuAsync(CancellationToken cancellationToken)
+    {
+        var keepRunning = true;
+        while (keepRunning)
+        {
+            var action = AnsiConsole.Prompt(
+                new SelectionPrompt<string>()
+                    .Title("Manage inventory scan settings")
+                    .AddCancelResult("Back")
+                    .AddChoices(
+                    [
+                        "View inventory scan roots",
+                        "Toggle include configuration roots",
+                        "Toggle include repository roots",
+                        "Set max file scan depth",
+                        "Add inventory root by path",
+                        "Add inventory root using explorer",
+                        "Remove inventory root",
+                        "Back"
+                    ]));
+
+            switch (action)
+            {
+                case "View inventory scan roots":
+                    RenderInventoryScanRoots(_settings);
+                    break;
+
+                case "Toggle include configuration roots":
+                    await ToggleInventoryConfigurationRootsAsync(cancellationToken);
+                    break;
+
+                case "Toggle include repository roots":
+                    await ToggleInventoryCodeRootsAsync(cancellationToken);
+                    break;
+
+                case "Set max file scan depth":
+                    await SetInventoryScanDepthAsync(cancellationToken);
+                    break;
+
+                case "Add inventory root by path":
+                    await AddInventoryRootByPathAsync(cancellationToken);
+                    break;
+
+                case "Add inventory root using explorer":
+                    await AddInventoryRootUsingExplorerAsync(cancellationToken);
+                    break;
+
+                case "Remove inventory root":
+                    await RemoveInventoryRootAsync(cancellationToken);
                     break;
 
                 case "Back":
@@ -607,5 +672,192 @@ public sealed partial class AppLoop
         AnsiConsole.Write(table);
         AnsiConsole.MarkupLine($"[grey]Built-in defaults enabled:[/] {(settings.ConfigurationScan.IncludeDefaultRoots ? "Yes" : "No")}");
         AnsiConsole.MarkupLine($"[grey]Custom roots:[/] {settings.ConfigurationScan.AdditionalRoots.Count}");
+    }
+
+    private static void RenderInventoryScanRoots(AppSettings settings)
+    {
+        var table = new Table().Border(TableBorder.Rounded).Title("Inventory Scan Roots");
+        table.AddColumn("Source");
+        table.AddColumn("Root Path");
+        table.AddColumn("Exists");
+
+        var hasRows = false;
+
+        if (settings.Inventory.IncludeConfigurationRoots)
+        {
+            if (settings.ConfigurationScan.IncludeDefaultRoots)
+            {
+                foreach (var root in AppSettings.BuildDefaultConfigurationScanRoots())
+                {
+                    table.AddRow("Config defaults", root.EscapeMarkup(), Directory.Exists(root) ? "Yes" : "No");
+                    hasRows = true;
+                }
+            }
+
+            foreach (var root in settings.ConfigurationScan.AdditionalRoots)
+            {
+                table.AddRow("Config custom", root.EscapeMarkup(), Directory.Exists(root) ? "Yes" : "No");
+                hasRows = true;
+            }
+        }
+
+        if (settings.Inventory.IncludeCodeRoots)
+        {
+            foreach (var root in settings.CodeRoots)
+            {
+                table.AddRow("Repository root", root.EscapeMarkup(), Directory.Exists(root) ? "Yes" : "No");
+                hasRows = true;
+            }
+        }
+
+        foreach (var root in settings.Inventory.AdditionalRoots)
+        {
+            table.AddRow("Inventory custom", root.EscapeMarkup(), Directory.Exists(root) ? "Yes" : "No");
+            hasRows = true;
+        }
+
+        if (!hasRows)
+        {
+            table.AddRow("-", "(none)", "-");
+        }
+
+        AnsiConsole.Write(table);
+        AnsiConsole.MarkupLine($"[grey]Include configuration roots:[/] {(settings.Inventory.IncludeConfigurationRoots ? "Yes" : "No")}");
+        AnsiConsole.MarkupLine($"[grey]Include repository roots:[/] {(settings.Inventory.IncludeCodeRoots ? "Yes" : "No")}");
+        AnsiConsole.MarkupLine($"[grey]Max file scan depth:[/] {settings.Inventory.MaxFileScanDepth}");
+    }
+
+    private async Task ToggleInventoryConfigurationRootsAsync(CancellationToken cancellationToken)
+    {
+        _settings = _settings with
+        {
+            Inventory = _settings.Inventory with
+            {
+                IncludeConfigurationRoots = !_settings.Inventory.IncludeConfigurationRoots
+            }
+        };
+
+        await _settingsService.SaveAsync(_settings, cancellationToken);
+        AnsiConsole.MarkupLine("[green]Updated inventory include-configuration-roots setting.[/]");
+    }
+
+    private async Task ToggleInventoryCodeRootsAsync(CancellationToken cancellationToken)
+    {
+        _settings = _settings with
+        {
+            Inventory = _settings.Inventory with
+            {
+                IncludeCodeRoots = !_settings.Inventory.IncludeCodeRoots
+            }
+        };
+
+        await _settingsService.SaveAsync(_settings, cancellationToken);
+        AnsiConsole.MarkupLine("[green]Updated inventory include-repository-roots setting.[/]");
+    }
+
+    private async Task SetInventoryScanDepthAsync(CancellationToken cancellationToken)
+    {
+        var depth = AnsiConsole.Prompt(
+            new TextPrompt<int>("Set max directory depth for inventory file scanning")
+                .DefaultValue(_settings.Inventory.MaxFileScanDepth)
+                .Validate(value => value is >= 1 and <= 20
+                    ? ValidationResult.Success()
+                    : ValidationResult.Error("Depth must be between 1 and 20.")));
+
+        _settings = _settings with
+        {
+            Inventory = _settings.Inventory with { MaxFileScanDepth = depth }
+        };
+
+        await _settingsService.SaveAsync(_settings, cancellationToken);
+        AnsiConsole.MarkupLine("[green]Updated inventory scan depth.[/]");
+    }
+
+    private async Task AddInventoryRootByPathAsync(CancellationToken cancellationToken)
+    {
+        var entered = AnsiConsole.Ask<string>("Enter folder path to scan for setup/config inventory:").Trim();
+        if (string.IsNullOrWhiteSpace(entered))
+        {
+            AnsiConsole.MarkupLine("[yellow]No path entered.[/]");
+            return;
+        }
+
+        var fullPath = Path.GetFullPath(entered);
+        if (!Directory.Exists(fullPath))
+        {
+            AnsiConsole.MarkupLine("[red]Directory does not exist.[/]");
+            return;
+        }
+
+        var roots = _settings.Inventory.AdditionalRoots
+            .Append(fullPath)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        _settings = _settings with
+        {
+            Inventory = _settings.Inventory with { AdditionalRoots = roots }
+        };
+
+        await _settingsService.SaveAsync(_settings, cancellationToken);
+        AnsiConsole.MarkupLine("[green]Added custom inventory scan root.[/]");
+    }
+
+    private async Task AddInventoryRootUsingExplorerAsync(CancellationToken cancellationToken)
+    {
+        var startPath = _settings.Inventory.AdditionalRoots.FirstOrDefault(Directory.Exists)
+            ?? _settings.CodeRoots.FirstOrDefault(Directory.Exists)
+            ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+        var selected = BrowseDirectory(startPath);
+        if (selected is null)
+        {
+            return;
+        }
+
+        var roots = _settings.Inventory.AdditionalRoots
+            .Append(selected)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        _settings = _settings with
+        {
+            Inventory = _settings.Inventory with { AdditionalRoots = roots }
+        };
+
+        await _settingsService.SaveAsync(_settings, cancellationToken);
+        AnsiConsole.MarkupLine("[green]Added custom inventory scan root from explorer.[/]");
+    }
+
+    private async Task RemoveInventoryRootAsync(CancellationToken cancellationToken)
+    {
+        if (_settings.Inventory.AdditionalRoots.Count == 0)
+        {
+            AnsiConsole.MarkupLine("[yellow]No custom inventory scan roots configured.[/]");
+            return;
+        }
+
+        var selected = AnsiConsole.Prompt(
+            new SelectionPrompt<string>()
+                .Title("Select custom inventory scan root to remove")
+                .AddCancelResult("Back")
+                .AddChoices(_settings.Inventory.AdditionalRoots.Append("Back").ToList()));
+
+        if (selected == "Back")
+        {
+            return;
+        }
+
+        var roots = _settings.Inventory.AdditionalRoots
+            .Where(path => !string.Equals(path, selected, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        _settings = _settings with
+        {
+            Inventory = _settings.Inventory with { AdditionalRoots = roots }
+        };
+
+        await _settingsService.SaveAsync(_settings, cancellationToken);
+        AnsiConsole.MarkupLine("[green]Removed custom inventory scan root.[/]");
     }
 }

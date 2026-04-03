@@ -1,6 +1,7 @@
 using CodeAgentScrubber.Config;
 using CodeAgentScrubber.Discovery;
 using CodeAgentScrubber.Git;
+using CodeAgentScrubber.Inventory;
 using Spectre.Console;
 
 namespace CodeAgentScrubber.App;
@@ -245,5 +246,100 @@ public sealed partial class AppLoop
         }
 
         AnsiConsole.Write(table);
+    }
+
+    private static void RenderInventorySummary(InventoryScanResult scanResult)
+    {
+        var table = new Table().Border(TableBorder.Rounded).Title("Setup Inventory Summary");
+        table.AddColumn("Kind");
+        table.AddColumn("Items");
+        table.AddColumn("Found");
+
+        foreach (var group in scanResult.Items
+                     .GroupBy(item => item.Kind)
+                     .OrderBy(group => group.Key))
+        {
+            var itemCount = group.Count();
+            var foundCount = group.Count(item => item.FoundCount > 0);
+            table.AddRow(group.Key.ToString(), itemCount.ToString(), foundCount.ToString());
+        }
+
+        if (scanResult.Items.Count == 0)
+        {
+            table.AddRow("-", "0", "0");
+        }
+
+        AnsiConsole.Write(table);
+        AnsiConsole.MarkupLine($"[grey]Scanned at:[/] {scanResult.ScannedAtUtc:u}");
+        AnsiConsole.MarkupLine($"[grey]Scan roots:[/] {scanResult.ScanRoots.Count}");
+        AnsiConsole.MarkupLine($"[grey]Total items:[/] {scanResult.TotalItems}");
+        AnsiConsole.MarkupLine($"[grey]Items with findings:[/] {scanResult.FoundItems}");
+    }
+
+    private static void RenderInventoryItemDetails(InventoryItem item)
+    {
+        var summary = new Table().Border(TableBorder.Rounded).Title("Inventory Item Details");
+        summary.AddColumn("Property");
+        summary.AddColumn("Value");
+
+        summary.AddRow("Id", item.Id.EscapeMarkup());
+        summary.AddRow("Kind", item.Kind.ToString());
+        summary.AddRow("Name", item.Name.EscapeMarkup());
+        summary.AddRow("Category", item.Category.EscapeMarkup());
+        summary.AddRow("Origin", BuildInventoryOriginSummary(item));
+        summary.AddRow("Delete artifact", item.CanDeleteConfigArtifact ? "Yes" : "No");
+        summary.AddRow("Attempt uninstall", item.CanAttemptUninstall ? "Yes" : "No");
+        summary.AddRow("Notes", (item.Notes ?? "(none)").EscapeMarkup());
+
+        AnsiConsole.Write(summary);
+
+        var locations = new Table().Border(TableBorder.Rounded).Title("Locations");
+        locations.AddColumn("Path");
+        locations.AddColumn("Exists");
+        locations.AddColumn("Type");
+        locations.AddColumn("Origin");
+        locations.AddColumn("Source");
+        locations.AddColumn("Details");
+
+        foreach (var location in item.Locations.OrderBy(location => location.Path, StringComparer.OrdinalIgnoreCase))
+        {
+            locations.AddRow(
+                location.Path.EscapeMarkup(),
+                location.Exists ? "Yes" : "No",
+                location.IsDirectory ? "Directory" : "File",
+                location.Origin.ToString(),
+                location.Source.EscapeMarkup(),
+                (location.Details ?? "-").EscapeMarkup());
+        }
+
+        if (item.Locations.Count == 0)
+        {
+            locations.AddRow("(none)", "-", "-", "-", "-", "-");
+        }
+
+        AnsiConsole.Write(locations);
+    }
+
+    private static string BuildInventoryOriginSummary(InventoryItem item)
+    {
+        var hasUserOrWorkspace = item.Locations.Any(location => location.Origin is InventoryOriginKind.User or InventoryOriginKind.Workspace);
+        var hasPlugin = item.Locations.Any(location => location.Origin == InventoryOriginKind.PluginProvided);
+
+        if (hasPlugin && hasUserOrWorkspace)
+        {
+            return "user/workspace + plugin";
+        }
+
+        if (hasUserOrWorkspace)
+        {
+            return "user/workspace";
+        }
+
+        if (hasPlugin)
+        {
+            return "plugin";
+        }
+
+        return "system/unknown";
     }
 }
