@@ -17,6 +17,7 @@ public sealed class CopilotAdvisor
     public async Task<string> SummarizeAsync(
         IReadOnlyList<ToolScanResult> scanResults,
         GitContext gitContext,
+        string model,
         CancellationToken cancellationToken = default)
     {
         var prompt = BuildPrompt(scanResults, gitContext);
@@ -24,11 +25,7 @@ public sealed class CopilotAdvisor
         try
         {
             await using var client = new CopilotClient();
-            await using var session = await client.CreateSessionAsync(new SessionConfig
-            {
-                OnPermissionRequest = PermissionHandler.ApproveAll,
-                Model = "gpt-4.1"
-            });
+            await using var session = await CreateSessionAsync(client, model, cancellationToken);
 
             var response = await session.SendAndWaitAsync(new MessageOptions
             {
@@ -39,7 +36,7 @@ public sealed class CopilotAdvisor
         }
         catch (Exception ex)
         {
-            return $"Copilot is unavailable right now. Local scan still works. Details: {ex.Message}";
+            return BuildCopilotUnavailableMessage(ex);
         }
     }
 
@@ -48,6 +45,7 @@ public sealed class CopilotAdvisor
         string? cleanupContextNote,
         int linkedWorktreeCleanupDays,
         int repositoryCleanupDays,
+        string model,
         CancellationToken cancellationToken = default)
     {
         var prompt = BuildCleanupPrompt(repositoryInventories, cleanupContextNote, linkedWorktreeCleanupDays, repositoryCleanupDays);
@@ -55,11 +53,7 @@ public sealed class CopilotAdvisor
         try
         {
             await using var client = new CopilotClient();
-            await using var session = await client.CreateSessionAsync(new SessionConfig
-            {
-                OnPermissionRequest = PermissionHandler.ApproveAll,
-                Model = "gpt-4.1"
-            });
+            await using var session = await CreateSessionAsync(client, model, cancellationToken);
 
             var response = await session.SendAndWaitAsync(new MessageOptions
             {
@@ -70,7 +64,7 @@ public sealed class CopilotAdvisor
         }
         catch (Exception ex)
         {
-            return $"Copilot is unavailable right now. Local scan still works. Details: {ex.Message}";
+            return BuildCopilotUnavailableMessage(ex);
         }
     }
 
@@ -79,6 +73,7 @@ public sealed class CopilotAdvisor
         string? cleanupContextNote,
         int linkedWorktreeCleanupDays,
         int repositoryCleanupDays,
+        string model,
         CancellationToken cancellationToken = default)
     {
         var prompt = BuildCleanupActionPrompt(repositoryInventories, cleanupContextNote, linkedWorktreeCleanupDays, repositoryCleanupDays);
@@ -86,11 +81,7 @@ public sealed class CopilotAdvisor
         try
         {
             await using var client = new CopilotClient();
-            await using var session = await client.CreateSessionAsync(new SessionConfig
-            {
-                OnPermissionRequest = PermissionHandler.ApproveAll,
-                Model = "gpt-4.1"
-            });
+            await using var session = await CreateSessionAsync(client, model, cancellationToken);
 
             var response = await session.SendAndWaitAsync(new MessageOptions
             {
@@ -142,9 +133,40 @@ public sealed class CopilotAdvisor
                 repositoryInventories,
                 linkedWorktreeCleanupDays,
                 repositoryCleanupDays,
-                $"Copilot is unavailable right now. Generated local recommendations. Details: {ex.Message}",
+                $"{BuildCopilotUnavailableMessage(ex)} Generated local recommendations.",
                 ex.Message);
         }
+    }
+
+    private static async Task<CopilotSession> CreateSessionAsync(CopilotClient client, string model, CancellationToken cancellationToken)
+    {
+        var selectedModel = string.IsNullOrWhiteSpace(model)
+            ? "gpt-5"
+            : model.Trim();
+
+        return await client.CreateSessionAsync(new SessionConfig
+        {
+            OnPermissionRequest = PermissionHandler.ApproveAll,
+            Model = selectedModel
+        }, cancellationToken);
+    }
+
+    private static string BuildCopilotUnavailableMessage(Exception ex)
+    {
+        var detail = ex.Message;
+        var lowered = detail.ToLowerInvariant();
+
+        if (lowered.Contains("copilot") && (lowered.Contains("not found") || lowered.Contains("no such file") || lowered.Contains("enoent")))
+        {
+            return $"Copilot CLI is not installed or not available in PATH. Local scan still works. Details: {detail}";
+        }
+
+        if (lowered.Contains("not authenticated") || lowered.Contains("auth"))
+        {
+            return $"Copilot authentication is required. Run 'copilot auth login' and retry. Local scan still works. Details: {detail}";
+        }
+
+        return $"Copilot is unavailable right now. Local scan still works. Details: {detail}";
     }
 
     private static string BuildPrompt(IReadOnlyList<ToolScanResult> scanResults, GitContext gitContext)

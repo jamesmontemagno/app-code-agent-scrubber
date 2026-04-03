@@ -92,6 +92,11 @@ public sealed class AppSettingsService
         var maxScanDepth = settings.MaxScanDepth <= 0 ? 5 : settings.MaxScanDepth;
         var linkedWorktreeCleanupDays = settings.LinkedWorktreeCleanupDays <= 0 ? 30 : settings.LinkedWorktreeCleanupDays;
         var repositoryCleanupDays = settings.RepositoryCleanupDays <= 0 ? 90 : settings.RepositoryCleanupDays;
+        var defaultCopilot = CopilotSettings.CreateDefault();
+        var copilotSettings = settings.Copilot ?? defaultCopilot;
+        var model = string.IsNullOrWhiteSpace(copilotSettings.Model)
+            ? defaultCopilot.Model
+            : copilotSettings.Model.Trim();
 
         return settings with
         {
@@ -99,6 +104,7 @@ public sealed class AppSettingsService
             MaxScanDepth = maxScanDepth,
             LinkedWorktreeCleanupDays = linkedWorktreeCleanupDays,
             RepositoryCleanupDays = repositoryCleanupDays,
+            Copilot = copilotSettings with { Model = model },
             CleanupContextNote = string.IsNullOrWhiteSpace(settings.CleanupContextNote)
                 ? null
                 : settings.CleanupContextNote.Trim()

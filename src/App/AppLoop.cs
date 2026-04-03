@@ -12,10 +12,12 @@ public sealed class AppLoop
     private readonly GitContextService _gitContextService;
     private readonly AppSettingsService _settingsService;
     private readonly CopilotAdvisor _copilotAdvisor;
+    private readonly CopilotConfigurationService _copilotConfigurationService;
 
     private IReadOnlyList<ToolScanResult> _latestScanResults = [];
     private GitContext? _latestGitContext;
     private IReadOnlyList<GitRepositoryInventory> _latestRepositoryInventories = [];
+    private IReadOnlyList<CopilotModelOption> _latestCopilotModels = [];
     private AppSettings _settings = AppSettings.CreateDefault();
 
     public AppLoop()
@@ -25,6 +27,7 @@ public sealed class AppLoop
         _gitContextService = new GitContextService();
         _settingsService = new AppSettingsService();
         _copilotAdvisor = new CopilotAdvisor();
+        _copilotConfigurationService = new CopilotConfigurationService();
     }
 
     public async Task RunAsync(CancellationToken cancellationToken = default)
@@ -78,7 +81,11 @@ public sealed class AppLoop
 
                     var summary = await AnsiConsole.Status()
                         .Spinner(Spinner.Known.Moon)
-                        .StartAsync("Asking Copilot for setup summary...", _ => _copilotAdvisor.SummarizeAsync(_latestScanResults, _latestGitContext, cancellationToken));
+                        .StartAsync("Asking Copilot for setup summary...", _ => _copilotAdvisor.SummarizeAsync(
+                            _latestScanResults,
+                            _latestGitContext,
+                            _settings.Copilot.Model,
+                            cancellationToken));
 
                     AnsiConsole.Write(new Panel(new Text(summary))
                     {
@@ -179,7 +186,42 @@ public sealed class AppLoop
 
             var action = AnsiConsole.Prompt(
                 new SelectionPrompt<string>()
-                    .Title("Manage git repository settings")
+                    .Title("Manage settings")
+                    .AddCancelResult("Back")
+                    .AddChoices(
+                    [
+                        "Repository settings",
+                        "Copilot settings",
+                        "Back"
+                    ]));
+
+            switch (action)
+            {
+                case "Repository settings":
+                    await RunRepositorySettingsMenuAsync(cancellationToken);
+                    break;
+
+                case "Copilot settings":
+                    await RunCopilotSettingsMenuAsync(cancellationToken);
+                    break;
+
+                case "Back":
+                    keepRunning = false;
+                    break;
+            }
+
+            AnsiConsole.WriteLine();
+        }
+    }
+
+    private async Task RunRepositorySettingsMenuAsync(CancellationToken cancellationToken)
+    {
+        var keepRunning = true;
+        while (keepRunning)
+        {
+            var action = AnsiConsole.Prompt(
+                new SelectionPrompt<string>()
+                    .Title("Manage repository settings")
                     .AddCancelResult("Back")
                     .AddChoices(
                     [
@@ -241,6 +283,184 @@ public sealed class AppLoop
 
             AnsiConsole.WriteLine();
         }
+    }
+
+    private async Task RunCopilotSettingsMenuAsync(CancellationToken cancellationToken)
+    {
+        var keepRunning = true;
+        while (keepRunning)
+        {
+            AnsiConsole.MarkupLine($"[grey]Selected model:[/] {_settings.Copilot.Model.EscapeMarkup()}");
+
+            var action = AnsiConsole.Prompt(
+                new SelectionPrompt<string>()
+                    .Title("Manage Copilot settings")
+                    .AddCancelResult("Back")
+                    .AddChoices(
+                    [
+                        "View Copilot setup status",
+                        "Refresh available models",
+                        "Select model",
+                        "Back"
+                    ]));
+
+            switch (action)
+            {
+                case "View Copilot setup status":
+                    await ShowCopilotSetupStatusAsync(cancellationToken);
+                    break;
+
+                case "Refresh available models":
+                    await RefreshCopilotModelsAsync(cancellationToken);
+                    break;
+
+                case "Select model":
+                    await SelectCopilotModelAsync(cancellationToken);
+                    break;
+
+                case "Back":
+                    keepRunning = false;
+                    break;
+            }
+
+            AnsiConsole.WriteLine();
+        }
+    }
+
+    private async Task ShowCopilotSetupStatusAsync(CancellationToken cancellationToken)
+    {
+        var status = await AnsiConsole.Status()
+            .Spinner(Spinner.Known.Dots)
+            .StartAsync("Checking Copilot CLI and authentication...", _ => _copilotConfigurationService.GetSetupStatusAsync(cancellationToken));
+
+        var table = new Table().Border(TableBorder.Rounded).Title("Copilot Setup Status");
+        table.AddColumn("Property");
+        table.AddColumn("Value");
+
+        table.AddRow("CLI reachable", status.CliReachable ? "Yes" : "No");
+        table.AddRow("Authenticated", status.IsAuthenticated ? "Yes" : "No");
+        table.AddRow("Selected model", _settings.Copilot.Model.EscapeMarkup());
+        table.AddRow("CLI version", (status.CliVersion ?? "(unknown)").EscapeMarkup());
+        table.AddRow("Protocol", (status.ProtocolVersion ?? "(unknown)").EscapeMarkup());
+        table.AddRow("Auth type", (status.AuthType ?? "(unknown)").EscapeMarkup());
+        table.AddRow("Login", (status.Login ?? "(unknown)").EscapeMarkup());
+        table.AddRow("Host", (status.Host ?? "(unknown)").EscapeMarkup());
+        table.AddRow("Status message", (status.StatusMessage ?? "(none)").EscapeMarkup());
+
+        if (!string.IsNullOrWhiteSpace(status.Error))
+        {
+            table.AddRow("Error", status.Error.EscapeMarkup());
+        }
+
+        AnsiConsole.Write(table);
+
+        if (status.SetupGuidance.Count > 0)
+        {
+            AnsiConsole.MarkupLine("[bold]Setup guidance:[/]");
+            foreach (var guidance in status.SetupGuidance)
+            {
+                AnsiConsole.MarkupLine($"[grey]-[/] {guidance.EscapeMarkup()}");
+            }
+        }
+    }
+
+    private async Task RefreshCopilotModelsAsync(CancellationToken cancellationToken)
+    {
+        var modelsResult = await AnsiConsole.Status()
+            .Spinner(Spinner.Known.Dots)
+            .StartAsync("Refreshing Copilot model catalog...", _ => _copilotConfigurationService.DiscoverModelsAsync(cancellationToken));
+
+        _latestCopilotModels = modelsResult.Models;
+
+        if (!string.IsNullOrWhiteSpace(modelsResult.Error))
+        {
+            AnsiConsole.MarkupLine($"[yellow]Unable to refresh models:[/] {modelsResult.Error.EscapeMarkup()}");
+        }
+
+        if (_latestCopilotModels.Count == 0)
+        {
+            AnsiConsole.MarkupLine("[yellow]No models were discovered.[/]");
+        }
+        else
+        {
+            RenderCopilotModels(_latestCopilotModels);
+            AnsiConsole.MarkupLine($"[green]Loaded {_latestCopilotModels.Count} model(s).[/]");
+        }
+
+        if (modelsResult.SetupGuidance.Count > 0)
+        {
+            AnsiConsole.MarkupLine("[bold]Setup guidance:[/]");
+            foreach (var guidance in modelsResult.SetupGuidance)
+            {
+                AnsiConsole.MarkupLine($"[grey]-[/] {guidance.EscapeMarkup()}");
+            }
+        }
+    }
+
+    private async Task SelectCopilotModelAsync(CancellationToken cancellationToken)
+    {
+        if (_latestCopilotModels.Count == 0)
+        {
+            await RefreshCopilotModelsAsync(cancellationToken);
+            if (_latestCopilotModels.Count == 0)
+            {
+                return;
+            }
+        }
+
+        var choices = _latestCopilotModels
+            .OrderByDescending(model => string.Equals(model.Id, _settings.Copilot.Model, StringComparison.OrdinalIgnoreCase))
+            .ThenBy(model => model.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(model => BuildCopilotModelChoiceLabel(model, _settings.Copilot.Model))
+            .ToList();
+
+        var selected = AnsiConsole.Prompt(
+            new SelectionPrompt<string>()
+                .Title("Select default Copilot model")
+                .AddCancelResult("Back")
+                .AddChoices(choices.Append("Back").ToList()));
+
+        if (selected == "Back")
+        {
+            return;
+        }
+
+        var modelId = selected.Split(" | ", 2, StringSplitOptions.None)[0];
+        _settings = _settings with
+        {
+            Copilot = _settings.Copilot with { Model = modelId }
+        };
+
+        await _settingsService.SaveAsync(_settings, cancellationToken);
+        AnsiConsole.MarkupLine($"[green]Updated Copilot model to:[/] {modelId.EscapeMarkup()}");
+    }
+
+    private static void RenderCopilotModels(IReadOnlyList<CopilotModelOption> models)
+    {
+        var table = new Table().Border(TableBorder.Rounded).Title("Available Copilot Models");
+        table.AddColumn("Id");
+        table.AddColumn("Name");
+        table.AddColumn("Reasoning effort");
+
+        foreach (var model in models)
+        {
+            table.AddRow(
+                model.Id.EscapeMarkup(),
+                model.Name.EscapeMarkup(),
+                model.SupportsReasoningEffort ? "Yes" : "No");
+        }
+
+        AnsiConsole.Write(table);
+    }
+
+    private static string BuildCopilotModelChoiceLabel(CopilotModelOption model, string selectedModel)
+    {
+        var selectedSuffix = string.Equals(model.Id, selectedModel, StringComparison.OrdinalIgnoreCase)
+            ? " [selected]"
+            : string.Empty;
+
+        var reasoningSuffix = model.SupportsReasoningEffort ? " (reasoning)" : string.Empty;
+        return $"{model.Id} | {model.Name}{reasoningSuffix}{selectedSuffix}";
     }
 
     private async Task AddRootByPathAsync(CancellationToken cancellationToken)
@@ -623,6 +843,7 @@ public sealed class AppLoop
                 _settings.CleanupContextNote,
                 _settings.LinkedWorktreeCleanupDays,
                 _settings.RepositoryCleanupDays,
+                _settings.Copilot.Model,
                 cancellationToken));
 
         AnsiConsole.Write(new Panel(new Text(analysis))
@@ -637,6 +858,7 @@ public sealed class AppLoop
                 _settings.CleanupContextNote,
                 _settings.LinkedWorktreeCleanupDays,
                 _settings.RepositoryCleanupDays,
+                _settings.Copilot.Model,
                 cancellationToken));
 
         AnsiConsole.Write(new Panel(new Text(plan.Summary))

@@ -5,14 +5,16 @@ public sealed record AppSettings(
     string? CleanupContextNote,
     int MaxScanDepth,
     int LinkedWorktreeCleanupDays,
-    int RepositoryCleanupDays)
+    int RepositoryCleanupDays,
+    CopilotSettings Copilot)
 {
     public static AppSettings CreateDefault() => new(
         CodeRoots: BuildDefaultCodeRoots(),
         CleanupContextNote: null,
         MaxScanDepth: 5,
         LinkedWorktreeCleanupDays: 30,
-        RepositoryCleanupDays: 90);
+        RepositoryCleanupDays: 90,
+        Copilot: CopilotSettings.CreateDefault());
 
     private static IReadOnlyList<string> BuildDefaultCodeRoots()
     {
@@ -39,4 +41,10 @@ public sealed record AppSettings(
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
+}
+
+public sealed record CopilotSettings(
+    string Model)
+{
+    public static CopilotSettings CreateDefault() => new("gpt-5");
 }
