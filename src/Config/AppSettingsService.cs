@@ -89,6 +89,14 @@ public sealed class AppSettingsService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+        var defaultConfigurationScan = ConfigurationScanSettings.CreateDefault();
+        var configurationScan = settings.ConfigurationScan ?? defaultConfigurationScan;
+        var additionalConfigurationRoots = configurationScan.AdditionalRoots
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Select(Path.GetFullPath)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
         var maxScanDepth = settings.MaxScanDepth <= 0 ? 5 : settings.MaxScanDepth;
         var linkedWorktreeCleanupDays = settings.LinkedWorktreeCleanupDays <= 0 ? 30 : settings.LinkedWorktreeCleanupDays;
         var repositoryCleanupDays = settings.RepositoryCleanupDays <= 0 ? 90 : settings.RepositoryCleanupDays;
@@ -101,6 +109,10 @@ public sealed class AppSettingsService
         return settings with
         {
             CodeRoots = roots,
+            ConfigurationScan = configurationScan with
+            {
+                AdditionalRoots = additionalConfigurationRoots
+            },
             MaxScanDepth = maxScanDepth,
             LinkedWorktreeCleanupDays = linkedWorktreeCleanupDays,
             RepositoryCleanupDays = repositoryCleanupDays,
